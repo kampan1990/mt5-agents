@@ -91,18 +91,21 @@ public:
    // ---------- Profit Lock แบบขั้นบันได ----------
    // กำไร (points) >= start  -> SL = open + first
    // ทุก step points ที่ราคาวิ่งเพิ่ม -> SL เลื่อนตามอีก stepGain points
+   // scale = ตัวคูณระยะตาม TF (ดู InpLockScaleByTF)
    // คืน SL ใหม่ (หน่วยราคา) หรือ 0 ถ้าไม่ต้องขยับ  (SL ขยับไปทางกำไรอย่างเดียว ไม่ถอย)
-   double LockedSL(const bool isBuy, const double open, const double curSL)
+   double LockedSL(const bool isBuy, const double open, const double curSL, const double scale)
    {
       if(!m_lockOn) return 0;
       double pt  = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
       double cur = isBuy ? SymbolInfoDouble(m_symbol, SYMBOL_BID)
                          : SymbolInfoDouble(m_symbol, SYMBOL_ASK);
       double profitPts = (isBuy ? cur - open : open - cur) / pt;
-      if(profitPts < m_lockStart) return 0;
+      double lStart = m_lockStart * scale, lFirst = m_lockFirst * scale;
+      double lStep = m_lockStep * scale, lGain = m_lockStepGain * scale;
+      if(profitPts < lStart) return 0;
 
-      int    n      = (m_lockStep > 0) ? (int)MathFloor((profitPts - m_lockStart) / m_lockStep) : 0;
-      double lockPts = m_lockFirst + n * m_lockStepGain;
+      int    n      = (lStep > 0) ? (int)MathFloor((profitPts - lStart) / lStep) : 0;
+      double lockPts = lFirst + n * lGain;
       double target  = isBuy ? open + lockPts * pt : open - lockPts * pt;
 
       // ต้องห่างจากราคาปัจจุบันตาม stops level
