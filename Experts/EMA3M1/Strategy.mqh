@@ -1,10 +1,12 @@
 //+------------------------------------------------------------------+
 //| Strategy.mqh - EMA 1440 / 720 / 55 (แยกตาม Timeframe)               |
-//| EMA3M1 EA | Version: 1.0.0                                        |
+//| EMA3M1 EA | Version: 1.2.0                                        |
 //|                                                                   |
-//| 1440 & 720 = "กำแพง" (แนวรับ/ต้าน)  -> เด้งจากกำแพง (ต้องรอแท่งคอนเฟิร์ม) |
-//| 55 = เส้นคุมจังหวะ -> เข้าตามน้ำเมื่อย่อมาแตะ EMA55 ในเทรนด์ที่เรียงตัว     |
-//| ถ้า 3 เส้นเบียดกัน (sideways) -> ไม่เทรด                             |
+//| BUY : ราคา > EMA720 และ > EMA1440, EMA55 ชันขึ้น, ราคาย่อใกล้ EMA55,    |
+//|       แท่งเขียวยืนยันปิดเหนือ EMA55                                   |
+//| SELL: กลับด้านกัน                                                   |
+//| NO TRADE: EMA 3 เส้นพันกัน / ราคาแกว่งตัดเส้น 55 ถี่ / ยังไม่มีแท่งยืนยัน|
+//| (ไม่ไล่ราคา: ปิดห่างจาก EMA55 เกิน maxChaseATR = ไม่เข้า)               |
 //+------------------------------------------------------------------+
 #property strict
 
@@ -12,16 +14,27 @@
 #define SIG_BUY   1
 #define SIG_SELL -1
 
+struct StratCfg
+{
+   bool   usePullback;    // ตามภาพ: BUY/SELL ที่ย่อใกล้ EMA55
+   bool   useBounce;      // (เสริม) เด้งจากกำแพง 720/1440 ตามโพสต์
+   double nearATR;        // ย่อ "ใกล้" EMA55 = ไส้เทียนอยู่ใน ±ค่านี้ x ATR
+   double maxChaseATR;    // ปิดห่าง EMA55 เกินนี้ = ไล่ราคา ไม่เข้า
+   int    slopeBars;      // ดูความชัน EMA55 ย้อนหลังกี่แท่ง
+   double slopeMinATR;    // EMA55 ต้องขยับอย่างน้อยค่านี้ x ATR ในช่วง slopeBars
+   double squeezeATR;     // (max-min ของ 3 เส้น) < ค่านี้ x ATR = พันกัน
+   int    chopBars;       // ตรวจการแกว่งย้อนหลังกี่แท่ง
+   int    chopMaxCross;   // ปิดตัดข้าม EMA55 เกินกี่ครั้ง = แกว่ง ไม่เทรด
+   double touchATR;       // (bounce) ระยะ "แตะกำแพง"
+};
+
 class CStrategy
 {
 private:
    string m_symbol;
    ENUM_TIMEFRAMES m_tf;
    int    m_h55, m_h720, m_h1440, m_hATR;
-   bool   m_useBounce, m_usePullback;
-   double m_touchATR;     // ระยะที่ถือว่า "แตะกำแพง" (x ATR)
-   double m_squeezeATR;   // ถ้า |EMA55-EMA1440| < ค่านี้ x ATR = sideways
-   double m_minGapATR;    // ระยะห่างขั้นต่ำระหว่างเส้นเพื่อถือว่าเรียงตัว
+   StratCfg m_c;
 
    bool Get(const int h, const int shift, double &v)
    {
@@ -32,18 +45,17 @@ private:
    }
 
 public:
-   double LastATR, E55, E720, E1440;
-   int    Trend;      // 1 = 55>720>1440, -1 = 55<720<1440, 0 = ไม่เรียง
-   bool   Squeeze;    // เส้นเบียดกัน (sideways)
+   double LastATR, E55, E720, E1440, Close1;
+   int    Trend;      // 1 = ราคาเหนือ 720&1440 + 55 ชันขึ้น, -1 = กลับกัน, 0 = ไม่ชัด
+   bool   Squeeze;    // 3 เส้นพันกัน
+   bool   Choppy;     // ราคาแกว่งตัดเส้น 55 ถี่
    bool   Ready;
 
-   bool Init(const string sym, const ENUM_TIMEFRAMES tf, const int p55, const int p720, const int p1440, const int atrP,
-             const bool useBounce, const bool usePullback,
-             const double touchATR, const double squeezeATR, const double minGapATR)
+   bool Init(const string sym, const ENUM_TIMEFRAMES tf, const int p55, const int p720,
+             const int p1440, const int atrP, const StratCfg &cfg)
    {
-      m_symbol = sym; m_tf = tf; Ready = false; Trend = 0; Squeeze = false;
-      m_useBounce = useBounce; m_usePullback = usePullback;
-      m_touchATR = touchATR; m_squeezeATR = squeezeATR; m_minGapATR = minGapATR;
+      m_symbol = sym; m_tf = tf; m_c = cfg;
+      Ready = false; Trend = 0; Squeeze = false; Choppy = false;
       m_h55   = iMA(sym, tf, p55,   0, MODE_EMA, PRICE_CLOSE);
       m_h720  = iMA(sym, tf, p720,  0, MODE_EMA, PRICE_CLOSE);
       m_h1440 = iMA(sym, tf, p1440, 0, MODE_EMA, PRICE_CLOSE);
@@ -58,61 +70,79 @@ public:
       IndicatorRelease(m_h1440); IndicatorRelease(m_hATR);
    }
 
-   // อ่านค่า EMA/ATR ของแท่งที่ปิดแล้ว (ใช้ทั้งแดชบอร์ดและสัญญาณ)
+   // อ่านค่าของแท่งที่ปิดแล้ว (shift 1) + คำนวณสถานะเทรนด์/พันกัน/แกว่ง
    bool Refresh()
    {
-      double e55, e720, e1440, atr;
-      Ready = Get(m_h55, 1, e55) && Get(m_h720, 1, e720) && Get(m_h1440, 1, e1440) && Get(m_hATR, 1, atr);
+      double atr;
+      Ready = Get(m_h55, 1, E55) && Get(m_h720, 1, E720) && Get(m_h1440, 1, E1440) && Get(m_hATR, 1, atr);
       if(!Ready) return false;
-      E55 = e55; E720 = e720; E1440 = e1440; LastATR = atr;
-      Trend   = (e55 > e720 && e720 > e1440) ? 1 : ((e55 < e720 && e720 < e1440) ? -1 : 0);
-      Squeeze = MathAbs(e55 - e1440) < m_squeezeATR * atr;
+      LastATR = atr;
+      Close1  = iClose(m_symbol, m_tf, 1);
+
+      double hi = MathMax(E55, MathMax(E720, E1440));
+      double lo = MathMin(E55, MathMin(E720, E1440));
+      Squeeze = (hi - lo) < m_c.squeezeATR * atr;
+
+      int n = MathMax(m_c.slopeBars + 1, m_c.chopBars + 1);
+      double e[], cl[];
+      ArraySetAsSeries(e, true); ArraySetAsSeries(cl, true);
+      if(CopyBuffer(m_h55, 0, 1, n, e) != n || CopyClose(m_symbol, m_tf, 1, n, cl) != n)
+      { Ready = false; return false; }
+
+      // ความชัน EMA55 (shift1 เทียบ shift 1+slopeBars)
+      double slope = e[0] - e[m_c.slopeBars];
+      bool slopeUp = slope >  m_c.slopeMinATR * atr;
+      bool slopeDn = slope < -m_c.slopeMinATR * atr;
+
+      // ราคาตัดข้าม EMA55 ถี่ = แกว่งใกล้เส้น
+      int cross = 0;
+      for(int k = 0; k < m_c.chopBars; k++)
+         if((cl[k] > e[k]) != (cl[k + 1] > e[k + 1])) cross++;
+      Choppy = cross > m_c.chopMaxCross;
+
+      Trend = 0;
+      if(Close1 > E720 && Close1 > E1440 && slopeUp) Trend = 1;
+      if(Close1 < E720 && Close1 < E1440 && slopeDn) Trend = -1;
       return true;
    }
 
-   // ประเมินสัญญาณจากแท่งที่ปิดแล้ว (shift 1) เท่านั้น = รอแท่งคอนเฟิร์ม
+   // ประเมินสัญญาณจากแท่งที่ปิดแล้ว = รอแท่งคอนเฟิร์ม
    int Evaluate(string &reason)
    {
       reason = "";
       if(!Refresh()) { reason = "indicator not ready"; return SIG_NONE; }
-      double e55 = E55, e720 = E720, e1440 = E1440, atr = LastATR;
+      if(Squeeze) { reason = "NO TRADE: EMA พันกัน"; return SIG_NONE; }
+      if(Choppy)  { reason = "NO TRADE: ราคาแกว่ง"; return SIG_NONE; }
 
-      double o = iOpen(m_symbol, m_tf, 1),  c = iClose(m_symbol, m_tf, 1);
-      double h = iHigh(m_symbol, m_tf, 1),  l = iLow(m_symbol, m_tf, 1);
+      double atr = LastATR;
+      double o = iOpen(m_symbol, m_tf, 1), c = Close1;
+      double h = iHigh(m_symbol, m_tf, 1), l = iLow(m_symbol, m_tf, 1);
       bool bull = c > o, bear = c < o;
+      double nearD = m_c.nearATR * atr, chase = m_c.maxChaseATR * atr;
 
-      // ตลาดไซด์เวย์: เส้นเบียดกัน
-      if(MathAbs(e55 - e1440) < m_squeezeATR * atr) { reason = "squeeze/sideways"; return SIG_NONE; }
-
-      double tol = m_touchATR * atr;
-
-      // ---- 1) เด้งจากกำแพง 720 / 1440 ----
-      if(m_useBounce)
+      // ---- 1) ตามภาพ: ย่อใกล้ EMA55 + แท่งยืนยัน ----
+      if(m_c.usePullback)
       {
-         double walls[2]; walls[0] = e720; walls[1] = e1440;
+         if(Trend == 1 && bull && c > E55 && (c - E55) <= chase && l <= E55 + nearD && l >= E55 - nearD)
+         { reason = "BUY pullback EMA55"; return SIG_BUY; }
+         if(Trend == -1 && bear && c < E55 && (E55 - c) <= chase && h >= E55 - nearD && h <= E55 + nearD)
+         { reason = "SELL pullback EMA55"; return SIG_SELL; }
+      }
+
+      // ---- 2) (เสริม) เด้งจากกำแพง 720/1440 ----
+      if(m_c.useBounce)
+      {
+         double walls[2]; walls[0] = E720; walls[1] = E1440;
          string names[2]; names[0] = "EMA720"; names[1] = "EMA1440";
+         double tol = m_c.touchATR * atr;
          for(int i = 0; i < 2; i++)
          {
             double w = walls[i];
-            // BUY: ไส้เทียนลงมาแตะ/ทะลุเล็กน้อย แต่ปิดกลับเหนือกำแพง + แท่งเขียว
             if(bull && l <= w + tol && l >= w - tol && c > w)
-            { reason = "Bounce BUY off " + names[i]; return SIG_BUY; }
-            // SELL: ไส้เทียนขึ้นไปแตะ แต่ปิดกลับใต้กำแพง + แท่งแดง
+            { reason = "BUY bounce " + names[i]; return SIG_BUY; }
             if(bear && h >= w - tol && h <= w + tol && c < w)
-            { reason = "Bounce SELL off " + names[i]; return SIG_SELL; }
+            { reason = "SELL bounce " + names[i]; return SIG_SELL; }
          }
-      }
-
-      // ---- 2) Pullback ตาม EMA55 ในเทรนด์ที่เรียงตัวชัด ----
-      if(m_usePullback)
-      {
-         double gap = m_minGapATR * atr;
-         bool up   = (e55 - e720 >= gap) && (e720 - e1440 >= gap);
-         bool down = (e720 - e55 >= gap) && (e1440 - e720 >= gap);
-         if(up && bull && l <= e55 && c > e55)
-         { reason = "Pullback BUY at EMA55 (55>720>1440)"; return SIG_BUY; }
-         if(down && bear && h >= e55 && c < e55)
-         { reason = "Pullback SELL at EMA55 (55<720<1440)"; return SIG_SELL; }
       }
       return SIG_NONE;
    }

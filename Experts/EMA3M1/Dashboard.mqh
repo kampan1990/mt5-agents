@@ -132,7 +132,7 @@ public:
          Label("c4_" + k, m_cx[4], y + 2, DoubleToString(rows[r].e1440, m_dg), m_fg, 9);
 
          string tt; color tc;
-         if(rows[r].squeeze)        { tt = "SIDEWAYS"; tc = m_warn; }
+         if(rows[r].squeeze)        { tt = "NO TRADE"; tc = m_warn; }
          else if(rows[r].trend > 0) { tt = "UP";       tc = m_up; }
          else if(rows[r].trend < 0) { tt = "DOWN";     tc = m_dn; }
          else                       { tt = "MIXED";    tc = m_dim; }
