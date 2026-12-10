@@ -1,14 +1,14 @@
 //+------------------------------------------------------------------+
-//| EMA3M1.mq5 - EMA 1440/720/55 หลาย Timeframe + Dashboard            |
-//| Version: 1.2.0                                                    |
+//| EMA3M1.mq5 - MA 1440/720/55/20/13 (SMA) หลาย TF + Dashboard        |
+//| Version: 1.3.0                                                    |
 //|                                                                   |
-//| แต่ละ TF (M1..H4) มี EMA/สัญญาณ/ตำแหน่งของตัวเอง (magic แยกตาม TF)   |
-//| เข้า: ราคาเหนือ/ใต้ EMA720&1440 + EMA55 ชัน + ย่อใกล้ EMA55 + แท่งยืนยัน |
+//| แต่ละ TF (M1..H4) มี MA/สัญญาณ/ตำแหน่งของตัวเอง (magic แยกตาม TF)   |
+//| เข้า: ราคาเหนือ/ใต้ MA720&1440 + MA55 ชัน + ย่อใกล้ MA13 + แท่งยืนยัน |
 //| ออก: SL/TP บังคับทุกไม้ + ล็อกกำไรเป็นขั้นบันไดตามระยะที่กราฟวิ่ง        |
 //| วางบนกราฟ TF ไหนก็ได้ - กดปุ่ม ON/OFF ในแดชบอร์ดเพื่อเปิด/ปิดแต่ละ TF   |
 //+------------------------------------------------------------------+
 #property copyright "mt5-agents"
-#property version   "1.20"
+#property version   "1.30"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -29,21 +29,28 @@ input bool   InpUseH1            = false;  // H1
 input bool   InpUseH4            = false;  // H4
 input int    InpMaxTotalTrades   = 3;      // จำนวนไม้รวมสูงสุดทุก TF
 
-input group "=== EMA (ใช้กับทุก TF) ==="
-input int    InpEMA55            = 55;     // EMA เส้นคุมจังหวะ
-input int    InpEMA720           = 720;    // EMA กำแพงครึ่งวัน
-input int    InpEMA1440          = 1440;   // EMA กำแพงใหญ่ระดับวัน
+enum ENUM_PB_LINE { PB_MA13 = 13, PB_MA20 = 20, PB_MA55 = 55 };
+
+input group "=== Moving Average 5 เส้น (ตามคู่มือ 5-SMA, ใช้กับทุก TF) ==="
+input ENUM_MA_METHOD InpMAMethod = MODE_SMA; // วิธี MA (SMA ตามคู่มือ, Applied = Close)
+input int    InpMA1440           = 1440;   // MA หลัก (รอบ 24 ชม. บน M1) - ขาว/ดำ หนา
+input int    InpMA720            = 720;    // MA กึ่งหลัก (รอบ 12 ชม.) - ม่วง หนา
+input int    InpMA55             = 55;     // MA แนวโน้มปานกลาง - น้ำเงิน
+input int    InpMA20             = 20;     // MA โมเมนตัมระยะสั้น - เหลือง
+input int    InpMA13             = 13;     // MA Fast trigger / Pullback line - แดง
+input ENUM_PB_LINE InpPullbackLine = PB_MA13; // เส้นที่รอราคาย่อมาแตะก่อนเข้า
+input bool   InpRequireMomentum  = true;   // BUY ต้อง MA20>MA55 / SELL ต้อง MA20<MA55
 
 input group "=== Entry (ตามภาพกลยุทธ์) ==="
-input bool   InpUsePullback      = true;   // BUY/SELL: ย่อใกล้ EMA55 + แท่งยืนยัน (เหนือ/ใต้ 720&1440, 55 ชัน)
+input bool   InpUsePullback      = true;   // BUY/SELL: ย่อใกล้เส้น Pullback + แท่งยืนยัน (เหนือ/ใต้ 720&1440, 55 ชัน)
 input bool   InpUseBounce        = false;  // (เสริม) เข้าเมื่อเด้งจากกำแพง 720/1440 ตามโพสต์
-input double InpNearATR          = 0.30;   // ย่อ "ใกล้" EMA55 = ไส้เทียนอยู่ใน ±ค่านี้ x ATR
-input double InpMaxChaseATR      = 1.00;   // ไม่ไล่ราคา: ปิดห่าง EMA55 เกินนี้ x ATR = ไม่เข้า
-input int    InpSlopeBars        = 5;      // ดูความชัน EMA55 ย้อนหลังกี่แท่ง
-input double InpSlopeMinATR      = 0.05;   // EMA55 ต้องขยับอย่างน้อยค่านี้ x ATR (ใน SlopeBars)
+input double InpNearATR          = 0.30;   // ย่อ "ใกล้" เส้น Pullback = ไส้เทียนอยู่ใน ±ค่านี้ x ATR
+input double InpMaxChaseATR      = 1.00;   // ไม่ไล่ราคา: ปิดห่างเส้น Pullback เกินนี้ x ATR = ไม่เข้า
+input int    InpSlopeBars        = 5;      // ดูความชัน MA55 ย้อนหลังกี่แท่ง
+input double InpSlopeMinATR      = 0.05;   // MA55 ต้องขยับอย่างน้อยค่านี้ x ATR (ใน SlopeBars)
 input double InpSqueezeATR       = 1.00;   // NO TRADE: 3 เส้นพันกัน (max-min < ค่านี้ x ATR)
 input int    InpChopBars         = 10;     // NO TRADE: ตรวจการแกว่งย้อนหลังกี่แท่ง
-input int    InpChopMaxCross     = 3;      // ... ปิดตัดข้าม EMA55 เกินกี่ครั้ง = แกว่ง
+input int    InpChopMaxCross     = 3;      // ... ปิดตัดข้าม MA55 เกินกี่ครั้ง = แกว่ง
 input double InpTouchATR         = 0.30;   // (bounce) ระยะ "แตะกำแพง" x ATR
 input int    InpATRPeriod        = 14;     // ATR period
 input int    InpMaxSpreadPoints  = 50;     // ไม่เข้าถ้า spread เกินนี้ (points)
@@ -116,16 +123,17 @@ int OnInit()
    cfg.squeezeATR = InpSqueezeATR;
    cfg.chopBars = MathMax(2, InpChopBars); cfg.chopMaxCross = InpChopMaxCross;
    cfg.touchATR = InpTouchATR;
+   cfg.pbLine = (int)InpPullbackLine; cfg.needMomentum = InpRequireMomentum;
    bool use[TF_COUNT] = {InpUseM1, InpUseM5, InpUseM15, InpUseM30, InpUseH1, InpUseH4};
    for(int i = 0; i < TF_COUNT; i++)
    {
       g_on[i] = use[i];
       g_lastBar[i] = 0; g_lastEntry[i] = 0; g_sig[i] = "-";
       g_scale[i] = InpLockScaleByTF ? MathSqrt((double)PeriodSeconds(g_tf[i]) / 60.0) : 1.0;
-      if(!g_strat[i].Init(_Symbol, g_tf[i], InpEMA55, InpEMA720, InpEMA1440, InpATRPeriod, cfg))
+      if(!g_strat[i].Init(_Symbol, g_tf[i], InpMA55, InpMA720, InpMA1440, InpMA20, InpMA13, InpMAMethod, InpATRPeriod, cfg))
       { LogError("OnInit/indicators " + g_name[i]); return INIT_FAILED; }
-      if(g_on[i] && Bars(_Symbol, g_tf[i]) < InpEMA1440 + 100)
-         Log("WARN: ประวัติ " + g_name[i] + " น้อยกว่า EMA" + IntegerToString(InpEMA1440) + "+100 แท่ง -> เลื่อนดูกราฟย้อนหลัง/ดาวน์โหลดประวัติให้ครบ");
+      if(g_on[i] && Bars(_Symbol, g_tf[i]) < InpMA1440 + 100)
+         Log("WARN: ประวัติ " + g_name[i] + " น้อยกว่า MA" + IntegerToString(InpMA1440) + "+100 แท่ง -> เลื่อนดูกราฟย้อนหลัง/ดาวน์โหลดประวัติให้ครบ");
    }
 
    risk.Init(_Symbol, InpMagic, InpRiskPercent, InpMaxDrawdownPct, InpResetHalt);

@@ -111,7 +111,7 @@ public:
       else       Label("halt", m_cx[6] + 40, y, "", m_dn, 10);
 
       y += 24;
-      string hd[9] = {"TF", "Trade", "EMA55", "EMA720", "EMA1440", "Trend", "Signal (แท่งล่าสุด)", "Pos", "P/L"};
+      string hd[9] = {"TF", "Trade", "MA55", "MA720", "MA1440", "Trend", "Signal (แท่งล่าสุด)", "Pos", "P/L"};
       for(int i = 0; i < 9; i++) Label("h" + IntegerToString(i), m_cx[i], y, hd[i], m_dim, 8);
 
       for(int r = 0; r < m_rows; r++)
