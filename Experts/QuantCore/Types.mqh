@@ -67,7 +67,16 @@ enum ENUM_QC_ORDER_STATE
 //--- Strategy selector for the factory
 enum ENUM_STRATEGY_ID
 {
-   STRAT_DONCHIAN = 0   // Donchian Trend (baseline)
+   STRAT_DONCHIAN     = 0,   // Donchian Trend (baseline)
+   STRAT_TRENDLINE_MTF = 1   // Trendline MTF (H1 trend, M15 zone, M5 trigger; run on M5)
+};
+
+//--- Trendline MTF mode selector
+enum ENUM_TL_MODE
+{
+   TLM_BOUNCE = 0,        // Mode 1: bounce off trendline with the trend
+   TLM_BREAK_RETEST = 1,  // Mode 2: trendline + swing break, then retest
+   TLM_BOTH = 2           // Both modes (bounce evaluated first)
 };
 
 //--- Log event types
@@ -191,6 +200,26 @@ struct SStrategyCfg
    double tp_atr;
    double atr_min_pts;       // 0 = filter disabled
    double atr_max_pts;       // 0 = filter disabled
+   bool   allow_short;
+   int    param_set_count;
+};
+
+//--- Strategy configuration (Trendline MTF)
+struct STrendlineCfg
+{
+   ENUM_TL_MODE mode;
+   int    swing_n;           // fractal bars each side (H1 and M15 swings)
+   int    minor_n;           // fractal bars each side (M5 minor swings)
+   int    atr_period;        // ATR period on M15
+   double tol_atr;           // line/break tolerance in ATR
+   double zone_atr;          // max distance of the pullback/retest to the line/zone in ATR
+   double max_entry_atr;     // max distance of the entry close to the line/zone in ATR
+   double confluence_relax;  // multiplier on zone_atr/max_entry_atr when an old S-R level coincides (1 = off)
+   double sl_buf_atr;        // SL buffer beyond the swing in ATR
+   double min_rr;            // minimum reward/risk
+   double fallback_rr;       // RR used when no next S-R level exists
+   int    pullback_bars;     // M5 bars scanned for the pullback
+   int    break_max_bars;    // max age of the M15 break in M15 bars (mode 2)
    bool   allow_short;
    int    param_set_count;
 };

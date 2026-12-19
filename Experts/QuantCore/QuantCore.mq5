@@ -6,7 +6,7 @@
 //+------------------------------------------------------------------+
 #property copyright "QuantCore"
 #property version   "1.00"
-#property description "Baseline Donchian breakout trend EA with fail-closed risk layer."
+#property description "Pluggable strategy EA (Donchian baseline, TrendlineMTF) with fail-closed risk layer."
 #property description "Not validated. Do not run live before the validation plan in docs/ARCHITECTURE.md."
 
 #include "Types.mqh"
@@ -20,7 +20,7 @@
 input group "General"
 input long             InpMagic            = 20261201;       // Magic number (must differ from GridAI 20260501)
 input ENUM_STRATEGY_ID InpStrategyId       = STRAT_DONCHIAN; // Strategy
-input ENUM_TIMEFRAMES  InpTimeframe        = PERIOD_H1;      // Timeframe used by the strategy
+input ENUM_TIMEFRAMES  InpTimeframe        = PERIOD_H1;      // EA timeframe (Donchian: H1; TrendlineMTF: must be M5)
 input bool             InpEmergencyStop    = false;          // Emergency stop: close all and stop trading
 input bool             InpKillClosesAll    = true;           // Kill/daily halt closes open positions (false = only stop new entries)
 input string           InpComment          = "QC";           // Order comment
@@ -56,6 +56,22 @@ input double InpATRMinPts        = 0.0;     // ATR min filter in points (0 = off
 input double InpATRMaxPts        = 0.0;     // ATR max filter in points (0 = off)
 input bool   InpAllowShort       = true;    // Allow short trades
 input int    InpParamSetCount    = 1;       // Number of parameter sets optimized (for Deflated Sharpe)
+
+//--- Strategy: Trendline MTF (H1 direction, M15 zone, M5 trigger; set InpTimeframe = M5)
+input group "Strategy (TrendlineMTF)"
+input ENUM_TL_MODE InpTLMode         = TLM_BOTH; // Mode: bounce / break+retest / both
+input int    InpTLSwingN         = 3;       // Fractal bars each side (H1, M15 swings)
+input int    InpTLMinorN         = 2;       // Fractal bars each side (M5 minor swings)
+input int    InpTLATRPeriod      = 14;      // ATR period (M15)
+input double InpTLTolATR         = 0.25;    // Line/break tolerance in ATR
+input double InpTLZoneATR        = 0.5;     // Max pullback/retest distance to line/zone in ATR
+input double InpTLMaxEntryATR    = 1.5;     // Max entry distance from line/zone in ATR
+input double InpTLConfluence     = 1.5;     // Relax factor when old S-R coincides with the line (1 = off)
+input double InpTLSLBufATR       = 0.2;     // SL buffer beyond swing in ATR
+input double InpTLMinRR          = 1.5;     // Min reward/risk (else no trade)
+input double InpTLFallbackRR     = 2.0;     // RR when no next S-R level (>= min RR)
+input int    InpTLPullbackBars   = 36;      // M5 bars scanned for the pullback
+input int    InpTLBreakMaxBars   = 16;      // Max age of the M15 break in M15 bars (mode 2)
 
 //--- Session
 input group "Session (server time)"
@@ -112,8 +128,13 @@ bool ValidateInputs()
    else if(InpMaxDrawdownPct <= InpSoftDrawdownPct)    err = "InpMaxDrawdownPct must be > InpSoftDrawdownPct";
    else if(InpSoftDrawdownPct <= 0.0)                  err = "InpSoftDrawdownPct must be > 0";
    else if(InpDailyLossPct <= 0.0)                     err = "InpDailyLossPct must be > 0";
-   else if(InpNExit >= InpNEntry)                      err = "InpNExit must be < InpNEntry";
-   else if(InpSLATR <= 0.0 || InpTPATR <= 0.0)         err = "InpSLATR and InpTPATR must be > 0";
+   else if(InpStrategyId == STRAT_DONCHIAN && InpNExit >= InpNEntry)  err = "InpNExit must be < InpNEntry";
+   else if(InpStrategyId == STRAT_DONCHIAN && (InpSLATR <= 0.0 || InpTPATR <= 0.0)) err = "InpSLATR and InpTPATR must be > 0";
+   else if(InpStrategyId == STRAT_TRENDLINE_MTF && InpTimeframe != PERIOD_M5) err = "TrendlineMTF requires InpTimeframe = M5";
+   else if(InpStrategyId == STRAT_TRENDLINE_MTF && (InpTLSwingN < 1 || InpTLMinorN < 1 || InpTLATRPeriod < 1 ||
+           InpTLTolATR < 0.0 || InpTLZoneATR <= 0.0 || InpTLMaxEntryATR <= 0.0 || InpTLConfluence < 1.0 ||
+           InpTLSLBufATR < 0.0 || InpTLMinRR <= 0.0 || InpTLFallbackRR < InpTLMinRR ||
+           InpTLPullbackBars < 3 || InpTLBreakMaxBars < 1)) err = "invalid TrendlineMTF inputs";
    else if(InpMaxTrades < 1)                           err = "InpMaxTrades must be >= 1";
    else if(InpMaxLot <= 0.0 || InpMaxExposureLots <= 0.0) err = "max lot / exposure must be > 0";
    else if(InpKellyFraction < 0.0 || InpKellyFraction > 1.0) err = "InpKellyFraction must be in [0,1]";
@@ -174,7 +195,8 @@ string BuildParamString()
    return StringFormat("magic=%I64d|strat=%d|tf=%d|risk=%.3f|maxdd=%.2f|softdd=%.2f|daily=%.2f|maxtrades=%d|consec=%d|cooldown=%d|kelly=%.2f|maxlot=%.2f|maxexp=%.2f|margin=%.0f|tuw=%d|esconf=%.1f|eslim=%.2f|esmin=%d|riskage=%d|softovr=%d|" +
                        "nentry=%d|nexit=%d|atr=%d|slatr=%.2f|tpatr=%.2f|atrmin=%.1f|atrmax=%.1f|short=%d|sets=%d|" +
                        "start=%d|end=%d|frcut=%d|frflat=%d|wkend=%d|news=%d|newsmin=%d|newstimes=%s|" +
-                       "spread=%.1f|tickage=%d|jump=%.2f|dev=%d|retries=%d|recmin=%d|killcloses=%d",
+                       "spread=%.1f|tickage=%d|jump=%.2f|dev=%d|retries=%d|recmin=%d|killcloses=%d|" +
+                       "tlmode=%d|tlswing=%d|tlminor=%d|tlatr=%d|tltol=%.3f|tlzone=%.3f|tlentry=%.3f|tlconf=%.3f|tlslbuf=%.3f|tlminrr=%.3f|tlfbrr=%.3f|tlpull=%d|tlbreak=%d",
                        InpMagic, (int)InpStrategyId, (int)InpTimeframe, InpRiskPercent, InpMaxDrawdownPct,
                        InpSoftDrawdownPct, InpDailyLossPct, InpMaxTrades, InpMaxConsecLosses, InpCooldownBars,
                        InpKellyFraction, InpMaxLot, InpMaxExposureLots, InpMinMarginLevel, InpMaxTUWBars,
@@ -184,7 +206,10 @@ string BuildParamString()
                        InpStartHour, InpEndHour, InpFridayCutHour, InpFridayFlatHour, (int)InpCloseBeforeWeekend,
                        (int)InpUseNewsFilter, InpNewsBlackoutMin, InpNewsTimes,
                        InpMaxSpreadPoints, InpMaxTickAgeSec, InpMaxJumpATR, InpDeviation, InpMaxRetries,
-                       InpReconcileMin, (int)InpKillClosesAll);
+                       InpReconcileMin, (int)InpKillClosesAll,
+                       (int)InpTLMode, InpTLSwingN, InpTLMinorN, InpTLATRPeriod, InpTLTolATR, InpTLZoneATR,
+                       InpTLMaxEntryATR, InpTLConfluence, InpTLSLBufATR, InpTLMinRR, InpTLFallbackRR,
+                       InpTLPullbackBars, InpTLBreakMaxBars);
 }
 
 //+------------------------------------------------------------------+
@@ -324,6 +349,23 @@ int OnInit()
    scfg.allow_short     = InpAllowShort;
    scfg.param_set_count = InpParamSetCount;
 
+   STrendlineCfg tcfg;
+   tcfg.mode             = InpTLMode;
+   tcfg.swing_n          = InpTLSwingN;
+   tcfg.minor_n          = InpTLMinorN;
+   tcfg.atr_period       = InpTLATRPeriod;
+   tcfg.tol_atr          = InpTLTolATR;
+   tcfg.zone_atr         = InpTLZoneATR;
+   tcfg.max_entry_atr    = InpTLMaxEntryATR;
+   tcfg.confluence_relax = InpTLConfluence;
+   tcfg.sl_buf_atr       = InpTLSLBufATR;
+   tcfg.min_rr           = InpTLMinRR;
+   tcfg.fallback_rr      = InpTLFallbackRR;
+   tcfg.pullback_bars    = InpTLPullbackBars;
+   tcfg.break_max_bars   = InpTLBreakMaxBars;
+   tcfg.allow_short      = InpAllowShort;
+   tcfg.param_set_count  = InpParamSetCount;
+
    SRiskConfig rcfg;
    rcfg.symbol            = _Symbol;
    rcfg.tf                = InpTimeframe;
@@ -363,7 +405,7 @@ int OnInit()
    LogEvent(EV_PARAMS, param_text);
 
    // Strategy
-   g_strategy = CreateStrategy(InpStrategyId, scfg);
+   g_strategy = CreateStrategy(InpStrategyId, scfg, tcfg);
    if(g_strategy == NULL)
    {
       LogError("OnInit", 0, "CreateStrategy returned NULL");

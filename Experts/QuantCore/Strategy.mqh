@@ -42,18 +42,22 @@ public:
 
 // Concrete strategies come after the interface so they can derive from it.
 #include "strategies/StrategyDonchianTrend.mqh"
+#include "strategies/StrategyTrendlineMTF.mqh"
 
 //+------------------------------------------------------------------+
 //| Strategy factory.                                                 |
-//| Params: id - strategy id; cfg - strategy parameters.              |
+//| Params: id - strategy id; cfg - Donchian parameters;              |
+//|         tcfg - Trendline MTF parameters.                          |
 //| Return: new strategy (caller deletes it) or NULL => EA must stop. |
 //+------------------------------------------------------------------+
-IStrategy* CreateStrategy(const ENUM_STRATEGY_ID id, const SStrategyCfg &cfg)
+IStrategy* CreateStrategy(const ENUM_STRATEGY_ID id, const SStrategyCfg &cfg, const STrendlineCfg &tcfg)
 {
    switch(id)
    {
       case STRAT_DONCHIAN:
          return new CStrategyDonchianTrend(cfg);
+      case STRAT_TRENDLINE_MTF:
+         return new CStrategyTrendlineMTF(tcfg);
    }
    return NULL;
 }
