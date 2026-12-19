@@ -517,7 +517,9 @@ public:
       double min_dist = (double)SymbolInfoInteger(m_cfg.symbol, SYMBOL_TRADE_STOPS_LEVEL) * point;
       double sl_dist  = MathAbs(entry - intent.sl);
       double tp_dist  = MathAbs(intent.tp - entry);
-      if(sl_dist < min_dist || tp_dist < min_dist)
+      // Broker stops level is measured from Bid for buys and Ask for sells (the closing side)
+      double stop_ref = is_long ? tk.bid : tk.ask;
+      if(MathAbs(stop_ref - intent.sl) < min_dist || MathAbs(intent.tp - stop_ref) < min_dist)
          { reason = StringFormat("SL/TP closer than stops level %.5f", min_dist); return RISK_BLOCK_HARD; }
 
       // Volume must already be valid and within caps

@@ -147,7 +147,7 @@ bool TL_BuildLine(const MqlRates &r[], const int ia, const int ib, const int s, 
 //+------------------------------------------------------------------+
 double TL_LineAt(const STLLine &L, const datetime t)
 {
-   return L.pb + L.slope * (double)(t - L.tb);
+   return L.pb + L.slope * (double)((long)t - (long)L.tb);   // signed: datetime is unsigned, t < tb must not wrap
 }
 
 //+------------------------------------------------------------------+
@@ -197,6 +197,10 @@ private:
       if(CopyRates(m_sym, PERIOD_M15, 0, m_n_15, m_m15) != m_n_15) return false;
       if(CopyRates(m_sym, PERIOD_M5, 0, m_n_5, m_m5) != m_n_5) return false;
       if(m_m5[1].time <= 0 || m_m15[1].time <= 0 || m_h1[1].time <= 0) return false;
+      // Fail closed if a higher timeframe has not rolled to the current M5 bar yet (bar 1 would be a partial bar)
+      long t5 = (long)m_m5[0].time;
+      if(t5 < (long)m_m15[0].time || t5 >= (long)m_m15[0].time + m_sec15) return false;
+      if(t5 < (long)m_h1[0].time  || t5 >= (long)m_h1[0].time + PeriodSeconds(PERIOD_H1)) return false;
       return true;
    }
 
