@@ -59,9 +59,10 @@ public:
 
    // lot จาก % ของ balance และระยะ SL จริง (OrderCalcProfit รองรับทุก symbol)
    // คืน 0 ถ้าคำนวณไม่ได้ หรือ lot ขั้นต่ำเสี่ยงเกิน 2 เท่าของที่ตั้งไว้
-   double CalcLot(const ENUM_ORDER_TYPE type, const double entry, const double sl)
+   // divisor = จำนวนไม้ที่แบ่ง risk ร่วมกัน (risk รวมของทั้งกลุ่ม = m_riskPct)
+   double CalcLot(const ENUM_ORDER_TYPE type, const double entry, const double sl, const double divisor = 1.0)
    {
-      double riskMoney = AccountInfoDouble(ACCOUNT_BALANCE) * m_riskPct / 100.0;
+      double riskMoney = AccountInfoDouble(ACCOUNT_BALANCE) * m_riskPct / 100.0 / MathMax(1.0, divisor);
       double profit = 0;
       if(!OrderCalcProfit(type, m_symbol, 1.0, entry, sl, profit) || profit == 0)
       {
