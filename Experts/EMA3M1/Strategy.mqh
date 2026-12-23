@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //| Strategy.mqh - MA 1440/720/55/20/13 (แยกตาม Timeframe, ค่าเริ่มต้น SMA)               |
-//| EMA3M1 EA | Version: 1.3.0                                        |
+//| EMA3M1 EA | Version: 1.4.0                                        |
 //|                                                                   |
 //| BUY : ราคา > MA720 และ > MA1440, MA55 ชันขึ้น, ราคาย่อใกล้ MA55,    |
 //|       แท่งเขียวยืนยันปิดเหนือ MA55                                   |
@@ -26,6 +26,9 @@ struct StratCfg
    int    chopBars;       // ตรวจการแกว่งย้อนหลังกี่แท่ง
    int    chopMaxCross;   // ปิดตัดข้าม MA55 เกินกี่ครั้ง = แกว่ง ไม่เทรด
    double touchATR;       // (bounce) ระยะ "แตะกำแพง"
+   bool   useRebound;     // Rebound: ราคาลงไปไกลแล้วดีดกลับตัดเหนือ/ใต้ MA55 + แท่งกลับตัว
+   double reboundDepthATR;// ก่อนดีด ราคาต้องห่างจาก MA55 อย่างน้อยค่านี้ x ATR (swing low/high)
+   int    swingBars;      // ย้อนหลังกี่แท่งเพื่อหา Swing Low/High (ใช้กับ Rebound และ SL)
    int    pbLine;         // เส้นที่ใช้เป็น Pullback line: 13 / 20 / 55
    bool   needMomentum;   // BUY ต้อง MA20 > MA55, SELL ต้อง MA20 < MA55
 };
@@ -47,7 +50,7 @@ private:
    }
 
 public:
-   double LastATR, E55, E720, E1440, E20, E13, Close1;
+   double LastATR, E55, E720, E1440, E20, E13, Close1, Close2, E55prev;
    int    Trend;      // 1 = ราคาเหนือ 720&1440 + 55 ชันขึ้น, -1 = กลับกัน, 0 = ไม่ชัด
    bool   Squeeze;    // 3 เส้นพันกัน
    bool   Choppy;     // ราคาแกว่งตัดเส้น 55 ถี่
@@ -77,6 +80,18 @@ public:
       IndicatorRelease(m_h13); IndicatorRelease(m_hATR);
    }
 
+   // Swing Low / High ของ swingBars แท่งล่าสุดที่ปิดแล้ว (นับจาก shift 1)
+   double SwingLow()
+   {
+      int i = iLowest(m_symbol, m_tf, MODE_LOW, m_c.swingBars, 1);
+      return (i < 0) ? 0 : iLow(m_symbol, m_tf, i);
+   }
+   double SwingHigh()
+   {
+      int i = iHighest(m_symbol, m_tf, MODE_HIGH, m_c.swingBars, 1);
+      return (i < 0) ? 0 : iHigh(m_symbol, m_tf, i);
+   }
+
    // อ่านค่าของแท่งที่ปิดแล้ว (shift 1) + คำนวณสถานะเทรนด์/พันกัน/แกว่ง
    bool Refresh()
    {
@@ -86,6 +101,8 @@ public:
       if(!Ready) return false;
       LastATR = atr;
       Close1  = iClose(m_symbol, m_tf, 1);
+      Close2  = iClose(m_symbol, m_tf, 2);
+      if(!Get(m_h55, 2, E55prev)) { Ready = false; return false; }
 
       double hi = MathMax(E55, MathMax(E720, E1440));
       double lo = MathMin(E55, MathMin(E720, E1440));
@@ -120,8 +137,6 @@ public:
       reason = "";
       if(!Refresh()) { reason = "indicator not ready"; return SIG_NONE; }
       if(Squeeze) { reason = "NO TRADE: MA พันกัน"; return SIG_NONE; }
-      if(Choppy)  { reason = "NO TRADE: ราคาแกว่ง"; return SIG_NONE; }
-
       double atr = LastATR;
       double o = iOpen(m_symbol, m_tf, 1), c = Close1;
       double h = iHigh(m_symbol, m_tf, 1), l = iLow(m_symbol, m_tf, 1);
@@ -129,6 +144,21 @@ public:
       double pb = (m_c.pbLine == 13) ? E13 : ((m_c.pbLine == 20) ? E20 : E55);
       string pbn = "MA" + IntegerToString(m_c.pbLine);
       double nearD = m_c.nearATR * atr, chase = m_c.maxChaseATR * atr;
+
+      // ---- 0) Rebound (ตามภาพ XAUUSD M15): ดีดตัดกลับเหนือ/ใต้ MA55 + แท่งกลับตัว ----
+      // (ไม่ใช้ตัวกรอง "แกว่ง" เพราะการตัดข้าม MA55 คือตัวสัญญาณเอง)
+      if(m_c.useRebound)
+      {
+         double sLow = SwingLow(), sHigh = SwingHigh();
+         if(bull && Close2 <= E55prev && c > E55 && (c - E55) <= chase &&
+            sLow > 0 && (E55 - sLow) >= m_c.reboundDepthATR * atr)
+         { reason = "BUY rebound MA55"; return SIG_BUY; }
+         if(bear && Close2 >= E55prev && c < E55 && (E55 - c) <= chase &&
+            sHigh > 0 && (sHigh - E55) >= m_c.reboundDepthATR * atr)
+         { reason = "SELL rebound MA55"; return SIG_SELL; }
+      }
+
+      if(Choppy && m_c.usePullback) { reason = "NO TRADE: ราคาแกว่ง"; return SIG_NONE; }
 
       // ---- 1) ตามภาพ: ย่อใกล้ MA55 + แท่งยืนยัน ----
       if(m_c.usePullback)

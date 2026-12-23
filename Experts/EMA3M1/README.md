@@ -29,6 +29,17 @@
 4. ราคาย่อใกล้ Pullback line (ค่าเริ่มต้น MA13; เลือก 20/55 ได้ที่ `InpPullbackLine`) — ไส้เทียนอยู่ใน ±`InpNearATR`×ATR
 5. แท่งเขียวยืนยัน ปิดเหนือ Pullback line · **SELL** กลับด้านทุกข้อ
 
+## Entry แบบ Rebound (ภาพ XAUUSD M15) — `InpUseRebound`
+ราคาลงมาไกลใต้ MA55 (swing low ห่าง MA55 ≥ `InpReboundDepthATR`×ATR ใน `InpSwingBars` แท่ง) แล้ว **แท่งเขียวกลับตัวปิดตัดขึ้นเหนือ MA55** (แท่งก่อนหน้าปิดใต้เส้น) และปิดไม่ห่างเส้นเกิน `InpMaxChaseATR`×ATR → BUY · SELL กลับด้านทุกข้อ
+(โหมดนี้ไม่ใช้ตัวกรอง "แกว่ง" เพราะการตัดข้ามเส้นคือตัวสัญญาณ; ใช้ได้ทั้งใต้/เหนือกำแพง 720/1440)
+
+## SL / TP 3 ขั้น (ตามภาพ)
+- **SL** = ใต้ Swing Low ล่าสุด (BUY) / เหนือ Swing High (SELL) เผื่อ `InpSLBufferATR`×ATR · ไกลเกิน `InpMaxSLATR`×ATR = ไม่เข้า · เลือก SL แบบ ATR ได้ที่ `InpSLMode`
+- **TP** (โหมด `TP_WALLS`): TP2 = กำแพงที่ใกล้สุดข้างหน้า (MA720/MA1440) ก่อนถึง `InpTPBufferATR`×ATR · TP3 = กำแพงไกลสุด (ตั้งเป็น TP ของ order) · TP1 = กึ่งกลางระหว่างราคาเข้าถึง TP2 — ตรงกับตัวอย่าง (TP2 ≈ SMA720, TP3 ≈ SMA1440, TP1 ≈ ครึ่งทาง) · ถ้าไม่มีกำแพงข้างหน้า (หรือเลือก `TP_RR`) ใช้ R ตาม `InpFallbackR1/2/3`
+- **R:R**: ถ้า TP3 ให้ R:R < `InpMinRR` (1.5) → ไม่เข้า (TP1 ใกล้ จึงให้ R:R ต่ำกว่า 1 ได้ เพราะเป็นแค่จุดทยอยปิด)
+- **ปิดบางส่วน**: ถึง TP1 ปิด `InpTP1Percent`% · ถึง TP2 ปิด `InpTP2Percent`% · ที่เหลือวิ่งไป TP3 · หลัง TP1 เลื่อน SL มาราคาเข้า (`InpBEAfterTP1`) · ใช้ได้ทั้งบัญชี hedging/netting (ใช้ 1 position + ปิดบางส่วน) · ถ้า lot เล็กจนแบ่งไม่ได้ (เช่น 0.01) จะข้ามการปิดบางส่วนและรอ TP3/SL
+- ตัวอย่างในภาพ: เข้า 3607.75 / SL 3568 → เสี่ยง 39.75 → TP1 +0.58R, TP2 +1.24R, TP3 +1.89R
+
 **NO TRADE** (หลีกเลี่ยง):
 - MA 3 เส้นหลัก (55/720/1440) พันกัน: (สูงสุด−ต่ำสุด) < `InpSqueezeATR`×ATR
 - ราคาแกว่งใกล้เส้น: ปิดตัดข้าม MA55 เกิน `InpChopMaxCross` ครั้งใน `InpChopBars` แท่ง
@@ -41,7 +52,7 @@
 สถานะในแดชบอร์ด: UP/DOWN = เข้าเงื่อนไข 1–2 ของ BUY/SELL, MIXED = ไม่ชัด, NO TRADE = พันกันหรือแกว่ง
 
 ## ความเสี่ยง (กฎบังคับ)
-SL = ATR×`InpSLATR`, TP = SL×`InpTPRatio` ทุกไม้ · lot จาก % balance · หยุดเทรด+ปิดทุกไม้เมื่อ drawdown จาก equity สูงสุดเกิน `InpMaxDrawdownPct` (จำสถานะผ่าน GlobalVariable; ตั้ง `InpResetHalt=true` เพื่อเริ่มใหม่) · log ทุก event ที่ Experts tab และ `MQL5/Files/EMA3M1_log.txt`
+ทุกไม้มี SL + TP (ดูหัวข้อ SL/TP 3 ขั้น) · lot จาก % balance · หยุดเทรด+ปิดทุกไม้เมื่อ drawdown จาก equity สูงสุดเกิน `InpMaxDrawdownPct` (จำสถานะผ่าน GlobalVariable; ตั้ง `InpResetHalt=true` เพื่อเริ่มใหม่) · log ทุก event ที่ Experts tab และ `MQL5/Files/EMA3M1_log.txt`
 
 ## Profit Lock ขั้นบันได (หน่วย points)
 | พารามิเตอร์ | ความหมาย |
